@@ -1,6 +1,6 @@
 # LuckPerms and permissions
 
-GroupChat 1.2.0 uses Fabric Permissions API 0.7.0, bundled inside the mod JAR. Install the Fabric edition of LuckPerms on the server to manage permissions and ownership limits. No client mod is required. LuckPerms is optional: without a permissions provider, normal player commands remain available, administrative commands require OP level 4 or the console, and the TOML ownership limit applies.
+GroupChat uses Fabric Permissions API 0.7.2, bundled inside the mod JAR. Install the Fabric edition of LuckPerms on the server to manage permissions and ownership limits. No client mod is required. LuckPerms is optional: without a permissions provider, normal player commands remain available, administrative commands require OP level 4 or the console, and the TOML ownership limit applies.
 
 ## Command permissions
 

@@ -1,5 +1,12 @@
 # Changelog
 
+## beta2-26.4
+
+- Update to Minecraft 26.4, Fabric Loader 0.20.1, Fabric API 0.169.3+26.4, Fabric Loom 1.20.2 and Gradle 9.9.4.
+- Bundle Fabric Permissions API 0.7.2, which supports the 26.4 command system.
+- Port command requirements to Fabric permission predicates and player-name, group and alias completion to server-side suggestions, as required by the reworked 26.4 command tree. Color completion is now sent to the client as a fixed list.
+- 26.4 no longer computes server-side tab completion for the console; console commands themselves are unchanged.
+
 ## beta2-26.3
 
 - Update Minecraft and Fabric API compatibility to 26.3.
