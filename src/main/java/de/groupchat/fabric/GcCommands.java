@@ -2,16 +2,20 @@ package de.groupchat.fabric;
 
 import com.mojang.brigadier.Command;
 import com.mojang.brigadier.CommandDispatcher;
-import com.mojang.brigadier.arguments.StringArgumentType;
 import com.mojang.brigadier.builder.LiteralArgumentBuilder;
 import com.mojang.brigadier.builder.RequiredArgumentBuilder;
 import com.mojang.brigadier.context.CommandContext;
 import com.mojang.brigadier.exceptions.CommandSyntaxException;
+import com.mojang.brigadier.suggestion.SuggestionProvider;
 import de.groupchat.core.GcException;
 import de.groupchat.core.GroupService;
 import net.minecraft.ChatFormatting;
 import net.minecraft.commands.CommandSourceStack;
-import net.minecraft.commands.SharedSuggestionProvider;
+import net.minecraft.commands.arguments.StringArgument;
+import net.minecraft.commands.suggestions.ServerOnlyCustomSuggestion;
+import net.minecraft.commands.suggestions.SuggestLiteralString;
+import net.minecraft.commands.suggestions.SuggestionContext;
+import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.network.chat.Component;
 import com.mojang.brigadier.tree.LiteralCommandNode;
 import java.util.concurrent.*;
@@ -43,14 +47,14 @@ public final class GcCommands {
             }
         };
     }
-    private static String arg(CommandContext<CommandSourceStack> c, String name) { return getString(c, name); }
+    private static String arg(CommandContext<?> c, String name) { return getString(c, name); }
     private static UUID actor(CommandContext<CommandSourceStack> c) throws CommandSyntaxException { return c.getSource().getPlayerOrException().getUUID(); }
     private static UUID adminActor(CommandContext<CommandSourceStack> c) { return c.getSource().isPlayer() ? c.getSource().getPlayer().getUUID() : null; }
     private static void reply(CommandContext<CommandSourceStack> c, String text) {
         c.getSource().sendSuccess(() -> Component.literal("[GC] " + text).withStyle(ChatFormatting.YELLOW), false);
     }
     private static boolean admin(CommandSourceStack source) { return GroupPermissions.anyAdmin(source); }
-    private static String commandAction(CommandContext<CommandSourceStack> context) {
+    private static String commandAction(CommandContext<?> context) {
         var names = context.getNodes().stream().map(n -> n.getNode()).filter(n -> n instanceof LiteralCommandNode<?>)
                 .map(n -> n.getName()).filter(n -> !n.equals("gc") && !n.equals("groupchat")).toList();
         if (names.isEmpty()) return context.getNodes().stream().anyMatch(n -> n.getNode().getName().equals("chat")) ? "chat" : "help";
@@ -60,7 +64,22 @@ public final class GcCommands {
     }
     private static LiteralArgumentBuilder<CommandSourceStack> restricted(String name) { return restricted(name, name); }
     private static LiteralArgumentBuilder<CommandSourceStack> restricted(String name, String action) {
-        return literal(name).requires(source -> GroupPermissions.allowed(source, action));
+        return literal(name).requires(GroupPermissions.requirement(context -> GroupPermissions.allowed(context, action)));
+    }
+    // Since 26.4 custom suggestions run on the server with a SuggestionContext instead of a CommandSourceStack.
+    private static SuggestionProvider<CommandSourceStack> serverSuggestions(ServerOnlyCustomSuggestion suggestion) {
+        return suggestion.toBrigadier();
+    }
+    private static UUID suggestingPlayer(CommandContext<? extends SuggestionContext> c) {
+        return c.getSource().entity() instanceof ServerPlayer player ? player.getUUID() : null;
+    }
+    private static boolean suggestionAllowed(CommandContext<? extends SuggestionContext> c, String action) {
+        var context = GroupPermissions.context(c.getSource());
+        return context != null && GroupPermissions.allowed(context, action);
+    }
+    private static boolean suggestionAdmin(CommandContext<? extends SuggestionContext> c) {
+        var context = GroupPermissions.context(c.getSource());
+        return context != null && GroupPermissions.anyAdmin(context);
     }
 
     public void register(CommandDispatcher<CommandSourceStack> dispatcher) {
@@ -108,11 +127,11 @@ public final class GcCommands {
                     service().shorten(actor(c), arg(c, "group"), arg(c, "alias")); reply(c, "Your alias is now " + arg(c, "alias") + ".");
                 })))));
         root.then(restricted("color").then(group("group", Scope.MEMBER).then(word("color")
-                .suggests((c, b) -> SharedSuggestionProvider.suggest(GroupService.COLORS, b))
+                .suggests(new SuggestLiteralString(GroupService.COLORS).toBrigadier())
                 .executes(command(c -> {
                     service().color(actor(c), arg(c, "group"), arg(c, "color")); reply(c, "Your group color has been updated.");
                 })))));
-        var coowner = literal("coowner").requires(source -> GroupPermissions.allowed(source, "coowner.add") || GroupPermissions.allowed(source, "coowner.remove"));
+        var coowner = literal("coowner").requires(GroupPermissions.requirement(context -> GroupPermissions.allowed(context, "coowner.add") || GroupPermissions.allowed(context, "coowner.remove")));
         for (boolean add : new boolean[]{true, false}) {
             coowner.then(restricted(add ? "add" : "remove", add ? "coowner.add" : "coowner.remove").then(group("group", Scope.OWNER).then(player("player", add ? "add" : "remove")
                     .executes(command(c -> {
@@ -123,7 +142,7 @@ public final class GcCommands {
         }
         root.then(coowner);
         root.then(deleteNode(false)); root.then(transferNode(false));
-        root.then(literal("admin").requires(GcCommands::admin)
+        root.then(literal("admin").requires(GroupPermissions.requirement(GroupPermissions::anyAdmin))
                 .executes(command(c -> reply(c, "/gc admin list | info <group> | delete <group> [confirm] | transfer <group> <player> [confirm]")))
                 .then(restricted("list", "admin.list").executes(command(c -> {
                     reply(c, "All groups (" + service().groups().size() + "):");
@@ -131,18 +150,19 @@ public final class GcCommands {
                 })))
                 .then(restricted("info", "admin.info").then(group("group", Scope.ADMIN).executes(command(c -> info(c, true)))))
                 .then(deleteNode(true)).then(transferNode(true)));
-        root.then(word("chat").requires(source -> source.isPlayer() && GroupPermissions.allowed(source, "chat"))
-                .suggests((c, b) -> {
-                    if (!c.getSource().isPlayer() || !GroupPermissions.allowed(c.getSource(), "chat")) return b.buildFuture();
+        root.then(word("chat").requires(GroupPermissions.requirement(context -> GroupPermissions.isPlayer(context) && GroupPermissions.allowed(context, "chat")))
+                .suggests(serverSuggestions((server, c, b) -> {
+                    UUID player = suggestingPlayer(c);
+                    if (player == null || !suggestionAllowed(c, "chat")) return b.buildFuture();
                     var names = new ArrayList<String>();
-                    for (var g : service().groupsFor(c.getSource().getPlayer().getUUID())) {
+                    for (var g : service().groupsFor(player)) {
                         names.add(g.name());
-                        String alias = service().preference(c.getSource().getPlayer().getUUID(), g.id()).alias();
+                        String alias = service().preference(player, g.id()).alias();
                         if (alias != null) names.add(alias);
                     }
-                    return SharedSuggestionProvider.suggest(names, b);
-                })
-                .then(argument("message", StringArgumentType.greedyString()).executes(command(this::chat))));
+                    return SuggestionContext.suggest(names, b);
+                }))
+                .then(argument("message", StringArgument.greedyString()).executes(command(this::chat))));
         var registered = dispatcher.register(root);
         dispatcher.register(literal("groupchat").executes(command(this::help)).redirect(registered));
     }
@@ -220,31 +240,31 @@ public final class GcCommands {
                     + "transfer " + name + " " + service().playerName(target) + " confirm");
         });
     }
-    private static RequiredArgumentBuilder<CommandSourceStack, String> word(String name) { return argument(name, StringArgumentType.word()); }
+    private static RequiredArgumentBuilder<CommandSourceStack, String> word(String name) { return argument(name, StringArgument.word()); }
     private RequiredArgumentBuilder<CommandSourceStack, String> group(String name, Scope scope) {
-        return word(name).suggests((c, b) -> {
-            if (!GroupPermissions.allowed(c.getSource(), commandAction(c))) return b.buildFuture();
-            UUID player = c.getSource().isPlayer() ? c.getSource().getPlayer().getUUID() : null;
+        return word(name).suggests(serverSuggestions((server, c, b) -> {
+            if (!suggestionAllowed(c, commandAction(c))) return b.buildFuture();
+            UUID player = suggestingPlayer(c);
             List<String> names;
-            if (scope == Scope.ADMIN) names = admin(c.getSource()) ? service().groups().stream().map(GroupService.GroupView::name).toList() : List.of();
+            if (scope == Scope.ADMIN) names = suggestionAdmin(c) ? service().groups().stream().map(GroupService.GroupView::name).toList() : List.of();
             else if (player == null) names = List.of();
             else if (scope == Scope.INVITATION) names = service().invitations(player).stream().map(i -> i.group().name()).toList();
             else names = service().groupsFor(player).stream()
                         .filter(g -> scope != Scope.MANAGER || g.manages(player))
                         .filter(g -> scope != Scope.OWNER || g.owner().equals(player)).map(GroupService.GroupView::name).toList();
-            return SharedSuggestionProvider.suggest(names, b);
-        });
+            return SuggestionContext.suggest(names, b);
+        }));
     }
     private RequiredArgumentBuilder<CommandSourceStack, String> player(String name, String operation) {
-        return word(name).suggests((c, b) -> {
+        return word(name).suggests(serverSuggestions((server, c, b) -> {
             try {
                 String action = commandAction(c);
-                if (!GroupPermissions.allowed(c.getSource(), action)) return b.buildFuture();
+                if (!suggestionAllowed(c, action)) return b.buildFuture();
                 String groupName;
                 try { groupName = arg(c, "group"); }
                 catch (IllegalArgumentException missingGroup) { return b.buildFuture(); }
                 var g = service().find(groupName);
-                UUID actor = c.getSource().isPlayer() ? c.getSource().getPlayer().getUUID() : null;
+                UUID actor = suggestingPlayer(c);
                 if (!action.equals("admin.transfer")) {
                     if (actor == null || !g.manages(actor)) return b.buildFuture();
                     if (!operation.equals("invite") && !operation.equals("kick") && !g.owner().equals(actor)) return b.buildFuture();
@@ -260,9 +280,9 @@ public final class GcCommands {
                         default -> g.members().contains(target) && !g.owner().equals(target);
                     };
                 }).map(Map.Entry::getValue).sorted(String.CASE_INSENSITIVE_ORDER).toList();
-                return SharedSuggestionProvider.suggest(names, b);
+                return SuggestionContext.suggest(names, b);
             } catch (GcException e) { return b.buildFuture(); }
-        });
+        }));
     }
     private void chat(CommandContext<CommandSourceStack> c) throws CommandSyntaxException {
         UUID sender = actor(c);

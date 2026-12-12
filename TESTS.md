@@ -1,6 +1,6 @@
 # Test report
 
-Test environment: Minecraft 26.3, Fabric Loader 0.19.5, Fabric API 0.161.0+26.3, Java 25 and Gradle 9.6.0.
+Test environment: Minecraft 26.4, Fabric Loader 0.20.1, Fabric API 0.169.3+26.4, Java 25 and Gradle 9.9.4.
 
 ## Automated tests
 
@@ -28,15 +28,15 @@ Coverage includes:
 
 ## Integration on a running server
 
-The harness uses an actual Fabric 26.3 dedicated server with simulated `ServerPlayer` connections. It captures and checks the Minecraft chat packets sent to those players.
+The harness uses an actual Fabric 26.4 dedicated server with simulated `ServerPlayer` connections. It captures and checks the Minecraft chat packets sent to those players.
 
 | Run | Passed assertions |
 | --- | --- |
 | Default logging disabled (`-1`), without LuckPerms | 16 |
-| Logging explicitly enabled (`24`), without LuckPerms | 111 |
-| Logging explicitly enabled (`24`), with LuckPerms Fabric 5.5.85 and Fabric Permissions API 0.7.0 | 219 (previous release) |
+| Logging explicitly enabled (`24`), without LuckPerms | 112 |
+| Logging explicitly enabled (`24`), with LuckPerms Fabric 5.5.95 and Fabric Permissions API 0.7.2 | 222 |
 
-The disabled run checks generated defaults, absence of a cleanup thread and log directory, private message delivery, aliases, and continued delivery with an unusable log path. Its sentinel file also remains unchanged after server shutdown. The enabled run includes two new checks for a missing `group` argument during player completion and for valid player suggestions.
+The disabled run checks generated defaults, absence of a cleanup thread and log directory, private message delivery, aliases, and continued delivery with an unusable log path. Its sentinel file also remains unchanged after server shutdown. The enabled run includes checks for a missing `group` argument during player completion and for valid player suggestions. Since 26.4, completions are requested through the server's suggestion box with a player suggestion context, as a real client would. Two checks run commands through the real parse path and build a player's command tree. The former console completion check was removed because 26.4 has no server-side console completion.
 
 Coverage includes both command roots, OP level 3/4 permissions, console administration, renaming, co-owner roles, tab completion, invitation click actions, offline invitations on login, personal colors and aliases, bold group names, exclusion of non-members, transfers and deletion. English success messages, command errors, invitation text and button labels are checked explicitly.
 
@@ -44,7 +44,7 @@ Log checks cover the configuration directory, complete message metadata, one log
 
 LuckPerms coverage checks every player permission with both command roots, explicit denials after parsing, wildcard denial with an individual exception, separate administrator grants without OP, explicit administrative denies despite OP level 4, preservation of group roles, rank-inherited limits, invalid metadata, zero quotas, quota changes at confirmation, revoked transfer permissions and saved metadata for offline recipients. It also checks that an administrator granted only list access cannot obtain group members through ordinary management suggestions.
 
-The controlled provider suite passed 111 assertions in this release and remains available when logging is enabled without LuckPerms. It checks pending lookup feedback, rejection of duplicate pending requests, permission revocation while a lookup is running, immediate and deferred failures, the 10-second timeout, recovery after timeout and disconnect cancellation. The deliberately injected errors and timeout in that test log are expected.
+The controlled provider suite passed 112 assertions in this release and remains available when logging is enabled without LuckPerms. It checks pending lookup feedback, rejection of duplicate pending requests, permission revocation while a lookup is running, immediate and deferred failures, the 10-second timeout, recovery after timeout and disconnect cancellation. The deliberately injected errors and timeout in that test log are expected.
 
 The earlier review reproduced a console completion `NullPointerException` before the fix. Its regression assertion remains part of the enabled-logging integration suite. The release archive was checked for its server-only metadata and three bundled dependencies, with no smoke-test classes or LuckPerms implementation bundled.
 
@@ -60,7 +60,7 @@ Run only in a separate development environment. The harness performs administrat
 4. Review and accept the Minecraft EULA for this test server (`eula=true` in its `eula.txt`).
 5. Run `./gradlew runServer -PsmokeRunDir=/absolute/path/to/test-directory`. The development launch loads the main mod and Fabric API automatically.
 6. With no pre-existing config, the test directory's `smoke-result.txt` must begin with `PASS: 16`. The disabled-logging test leaves a sentinel file at `config/groupchats/logs` to verify that shutdown does not access it. A successful Gradle exit alone is not proof that the assertions passed.
-7. Repeat in another fresh directory with `LuckPerms-Fabric-5.5.85.jar` in `mods/` and a `config/groupchats/groupchat.toml` containing `chat_log_retention_hours = 24`. This selects the full logging and LuckPerms suite, including an actual scheduled cleanup cycle. That run must produce `PASS: 219`.
-8. To run the controlled provider suite, use a fresh directory with the same explicit `24` setting but without LuckPerms. The expected result is `PASS: 111`.
+7. Repeat in another fresh directory with `LuckPerms-Fabric-5.5.95.jar` in `mods/` and a `config/groupchats/groupchat.toml` containing `chat_log_retention_hours = 24`. This selects the full logging and LuckPerms suite, including an actual scheduled cleanup cycle. That run must produce `PASS: 222`.
+8. To run the controlled provider suite, use a fresh directory with the same explicit `24` setting but without LuckPerms. The expected result is `PASS: 112`.
 
 Use a fresh test directory for every run. The harness uses fixed player names and expects an empty group database.

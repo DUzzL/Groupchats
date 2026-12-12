@@ -13,7 +13,7 @@ import static de.groupchat.smoke.ServerSmoke.*;
 
 final class DeferredPermissionsSmoke {
     static void run(MinecraftServer server, GroupService service) throws Exception {
-        var d = server.getCommands().getDispatcher();
+        var d = ServerSmoke.dispatcher;
         var owner = player(server, "AsyncOwner");
         UUID offline = UUID.randomUUID();
         service.rememberPlayers(Map.of(offline, "AsyncOffline"));

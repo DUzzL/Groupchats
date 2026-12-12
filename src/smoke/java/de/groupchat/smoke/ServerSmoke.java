@@ -5,10 +5,12 @@ import com.google.gson.JsonParser;
 import com.mojang.brigadier.CommandDispatcher;
 import de.groupchat.fabric.GroupChatMod;
 import net.fabricmc.api.ModInitializer;
+import net.fabricmc.fabric.api.command.v2.CommandRegistrationCallback;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayConnectionEvents;
 import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.commands.CommandSourceStack;
+import net.minecraft.commands.ServerPlayerSuggestionContext;
 import net.minecraft.network.Connection;
 import net.minecraft.network.chat.*;
 import net.minecraft.network.protocol.*;
@@ -25,6 +27,8 @@ import java.util.*;
 public final class ServerSmoke implements ModInitializer {
     static final List<TestPlayer> PLAYERS = new ArrayList<>();
     static int checks;
+    // 26.4 no longer exposes the raw dispatcher through Commands, so capture it during registration.
+    static CommandDispatcher<CommandSourceStack> dispatcher;
     record TestPlayer(ServerPlayer player, Capture connection, CommandSourceStack source) {}
     record Span(String text, Style style) {}
     static final class Capture extends Connection {
@@ -36,10 +40,11 @@ public final class ServerSmoke implements ModInitializer {
         @Override public void send(Packet<?> packet, ChannelFutureListener listener, boolean flush) { capture(packet); }
     }
     @Override public void onInitialize() {
+        CommandRegistrationCallback.EVENT.register((d, registry, environment) -> dispatcher = d);
         ServerLifecycleEvents.SERVER_STARTED.register(server -> {
             try {
                 run(server);
-                Files.writeString(Path.of("smoke-result.txt"), "PASS: " + checks + " integration assertions on Minecraft 26.3 / Fabric\n");
+                Files.writeString(Path.of("smoke-result.txt"), "PASS: " + checks + " integration assertions on Minecraft 26.4 / Fabric\n");
                 System.out.println("GROUPCHAT_SMOKE_PASS " + checks);
             } catch (Throwable e) {
                 e.printStackTrace();
@@ -76,17 +81,20 @@ public final class ServerSmoke implements ModInitializer {
     }
     static List<Span> spans(Component text) {
         var result = new ArrayList<Span>();
-        text.visit((style, part) -> { result.add(new Span(part, style)); return Optional.empty(); }, Style.EMPTY);
+        text.visitUnbounded((style, part) -> { result.add(new Span(part, style)); return Optional.empty(); }, Style.EMPTY);
         return result;
     }
     static List<String> suggestions(CommandDispatcher<CommandSourceStack> d, CommandSourceStack source, String input) throws Exception {
-        return d.getCompletionSuggestions(d.parse(input, source)).get().getList().stream().map(s -> s.getText()).toList();
+        // Use the same path as a client suggestion request: 26.4 resolves suggestions in a player suggestion context.
+        var player = Objects.requireNonNull(source.getPlayer(), "Server-side suggestions require a player");
+        return source.getServer().getCommands().suggestionBox().parse(input, new ServerPlayerSuggestionContext(player))
+                .computeSuggestions().get().getList().stream().map(s -> s.getText()).toList();
     }
     static void run(MinecraftServer server) throws Exception {
         var mod = FabricLoader.getInstance().getEntrypoints("main", ModInitializer.class).stream()
                 .filter(m -> m instanceof GroupChatMod).map(m -> (GroupChatMod)m).findFirst().orElseThrow();
         var service = mod.service();
-        var d = server.getCommands().getDispatcher();
+        var d = dispatcher;
         var owner = player(server, "GcOwner"); var alice = player(server, "GcAlice");
         var bob = player(server, "GcBob"); var outside = player(server, "GcOutside");
         var console = server.createCommandSourceStack();
@@ -119,12 +127,15 @@ public final class ServerSmoke implements ModInitializer {
         var gcNode = d.getRoot().getChild("gc");
         var inviteNode = gcNode.getChild("invite");
         var playerNode = (com.mojang.brigadier.tree.ArgumentCommandNode<CommandSourceStack, ?>) inviteNode.getChild("group").getChild("player");
-        var missingGroup = new com.mojang.brigadier.context.CommandContextBuilder<>(d, owner.source, d.getRoot(), 0)
+        @SuppressWarnings({"unchecked", "rawtypes"})
+        var missingGroup = new com.mojang.brigadier.context.CommandContextBuilder(d, new ServerPlayerSuggestionContext(owner.player), d.getRoot(), 0)
                 .withNode(gcNode, com.mojang.brigadier.context.StringRange.between(0, 2))
                 .withNode(inviteNode, com.mojang.brigadier.context.StringRange.between(3, 9))
                 .build("gc invite ");
-        check(playerNode.getCustomSuggestions().getSuggestions(missingGroup,
-                new com.mojang.brigadier.suggestion.SuggestionsBuilder("gc invite ", 10)).get().isEmpty(),
+        @SuppressWarnings({"unchecked", "rawtypes"})
+        com.mojang.brigadier.suggestion.SuggestionProvider provider = playerNode.getCustomSuggestions();
+        check(((java.util.concurrent.CompletableFuture<com.mojang.brigadier.suggestion.Suggestions>) provider.getSuggestions(missingGroup,
+                new com.mojang.brigadier.suggestion.SuggestionsBuilder("gc invite ", 10))).get().isEmpty(),
                 "Player completion handles a command context without a group argument");
         check(suggestions(d, owner.source, "gc invite Base1 ").contains("GcAlice"),
                 "Player completion still suggests eligible players for a valid group");
@@ -151,10 +162,19 @@ public final class ServerSmoke implements ModInitializer {
         ok(d, alice.source, "gc shorten BaseRenamed ba"); ok(d, alice.source, "gc color BaseRenamed blue");
         check(suggestions(d, owner.source, "gc color BaseRenamed ").size() == 16, "16 color suggestions");
         check(suggestions(d, owner.source, "gc ").contains("b"), "Alias suggested");
-        check(suggestions(d, console, "gc ").contains("admin"), "Console root completion handles a non-player source");
         check(!suggestions(d, outside.source, "gc ").contains("BaseRenamed"), "No group leaked in suggestions");
         check(!d.getRoot().getChild("gc").getChild("admin").canUse(alice.source), "Admin node excluded from ordinary player command tree");
         check(d.getRoot().getChild("gc").getChild("admin").canUse(console), "Admin node available for console");
+        // Exercise the 26.4 runtime paths: parsing through ParseBox and building the per-player command tree.
+        server.getCommands().sendCommands(alice.player);
+        int beforeRealPath = owner.connection.messages.size();
+        server.getCommands().performPrefixedCommand(owner.source, "/gc list");
+        check(owner.connection.messages.size() > beforeRealPath
+                && owner.connection.messages.get(beforeRealPath).getString().startsWith("[GC] Your groups ("), "Real command path executes /gc list");
+        int beforeDenied = alice.connection.messages.size();
+        server.getCommands().performPrefixedCommand(alice.source, "/gc admin list");
+        check(alice.connection.messages.subList(beforeDenied, alice.connection.messages.size()).stream()
+                .noneMatch(m -> m.getString().startsWith("[GC] All groups")), "Real command path enforces admin requirements");
         int before = outside.connection.messages.size();
         ok(d, owner.source, "groupchat b Hello everyone!");
         Component ownMessage = owner.connection.messages.getLast(), aliceMessage = alice.connection.messages.getLast(), bobMessage = bob.connection.messages.getLast();

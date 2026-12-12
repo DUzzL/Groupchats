@@ -44,7 +44,7 @@ final class LuckPermsSmoke {
         LuckPermsProvider.get().getUserManager().cleanupUser(user);
     }
     static void run(MinecraftServer server, GroupService service) throws Exception {
-        var d = server.getCommands().getDispatcher();
+        var d = ServerSmoke.dispatcher;
         var owner = player(server, "PermOwner");
         var member = player(server, "PermMember");
         var moderator = player(server, "PermModerator");
