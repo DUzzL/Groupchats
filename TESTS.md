@@ -1,5 +1,16 @@
 # Test report
 
+## beta3-26.4.1
+
+Test environment: Minecraft 26.4.1, Fabric Loader 0.20.1, Fabric API 0.170.0+26.4.1, Java 25 and Gradle 9.9.4.
+
+- `./gradlew test`: 62 tests passed, 0 failures.
+- Integration runs on a Fabric 26.4.1 dedicated server, following the steps below: 16 (logging disabled), 112 (logging enabled), 222 (with LuckPerms Fabric 5.5.95). The harness still prints "Minecraft 26.4" in `smoke-result.txt`; the server log confirms 26.4.1.
+- With `-Dmixin.debug.export=true`, the exported `ServerCommandSuggestionsProvider` calls `SuggestionFilter.computeSuggestions`, so the suggestion mixin applies on 26.4.1.
+- The release JAR was started on a 26.4.1 server together with the other mods of a production server, on a world first saved by 26.4. No graphical client was connected.
+
+The sections below describe the beta2-26.4 release.
+
 Test environment: Minecraft 26.4, Fabric Loader 0.20.1, Fabric API 0.169.3+26.4, Java 25 and Gradle 9.9.4.
 
 ## Automated tests

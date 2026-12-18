@@ -10,9 +10,12 @@
       "de.groupchat.fabric.GroupChatMod"
     ]
   },
+  "mixins": [
+    "groupchat.mixins.json"
+  ],
   "depends": {
     "fabricloader": ">=0.20.0",
-    "minecraft": "26.4",
+    "minecraft": "~26.4",
     "java": ">=25",
     "fabric-api": ">=0.169.0",
     "fabric-permissions-api-v0": ">=0.7.2"
