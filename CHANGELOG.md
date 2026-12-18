@@ -1,5 +1,11 @@
 # Changelog
 
+## beta3-26.4.1
+
+- Support Minecraft 26.4.1. The mod now loads on 26.4 and 26.4.1; beta2-26.4 required exactly 26.4 and was refused by Fabric Loader on 26.4.1.
+- Build against Minecraft 26.4.1 and Fabric API 0.170.0+26.4.1.
+- Hide `/gc` and `/groupchat` subcommands from tab completion when the player lacks the permission to run them.
+
 ## beta2-26.4
 
 - Update to Minecraft 26.4, Fabric Loader 0.20.1, Fabric API 0.169.3+26.4, Fabric Loom 1.20.2 and Gradle 9.9.4.
